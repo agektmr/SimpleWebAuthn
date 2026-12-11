@@ -26,6 +26,9 @@ export type {
   AttestationConveyancePreference,
   AuthenticationExtensionsClientInputs,
   AuthenticationExtensionsClientOutputs,
+  AuthenticationExtensionsPRFInputs,
+  AuthenticationExtensionsPRFOutputs,
+  AuthenticationExtensionsPRFValues,
   AuthenticatorAssertionResponse,
   AuthenticatorAttachment,
   AuthenticatorAttestationResponse,
@@ -34,6 +37,7 @@ export type {
   Base64URLString,
   COSEAlgorithmIdentifier,
   CredentialCreationOptions,
+  CredentialPropertiesOutput,
   CredentialRequestOptions,
   Crypto,
   PublicKeyCredential,
@@ -48,6 +52,58 @@ export type {
   ResidentKeyRequirement,
   UserVerificationRequirement,
 } from './dom.ts';
+
+/**
+ * Client extension output entry for the `cmtgKeys` WebAuthn extension.
+ *
+ * See https://github.com/w3c/webauthn/pull/2377
+ */
+export interface AuthenticationExtensionsCmtgKeysOutputs {
+  signature: ArrayBuffer;
+}
+
+/**
+ * JSON-serialized client extension output entry for the `cmtgKeys` WebAuthn extension.
+ *
+ * See https://github.com/w3c/webauthn/pull/2377
+ */
+export interface AuthenticationExtensionsCmtgKeysOutputsJSON {
+  signature: Base64URLString;
+}
+
+/**
+ * Extended `AuthenticationExtensionsClientInputs` including upcoming extensions like `cmtgKeys`.
+ */
+export interface AuthenticationExtensionsClientInputsFuture
+  extends AuthenticationExtensionsClientInputs {
+  cmtgKeys?: boolean;
+}
+
+/**
+ * Extended `AuthenticationExtensionsClientOutputs` including upcoming extensions like `cmtgKeys`.
+ */
+export interface AuthenticationExtensionsClientOutputsFuture
+  extends AuthenticationExtensionsClientOutputs {
+  cmtgKeys?: AuthenticationExtensionsCmtgKeysOutputs[];
+}
+
+/**
+ * JSON-serialized `AuthenticationExtensionsClientOutputs` including `cmtgKeys`.
+ */
+export interface AuthenticationExtensionsClientOutputsJSONFuture
+  extends Omit<AuthenticationExtensionsClientOutputs, 'cmtgKeys'> {
+  cmtgKeys?: AuthenticationExtensionsCmtgKeysOutputsJSON[];
+}
+
+/**
+ * Relying Party record tracking an observed Credential Manager Trust Group (CMTG) public key.
+ *
+ * See https://github.com/w3c/webauthn/pull/2377
+ */
+export type CMTGKeyRecord = {
+  publicKey: Uint8Array_;
+  lastUsed: number;
+};
 
 /**
  * A variant of PublicKeyCredentialCreationOptions suitable for JSON transmission to the browser to
@@ -69,7 +125,7 @@ export interface PublicKeyCredentialCreationOptionsJSON {
   hints?: PublicKeyCredentialHint[];
   attestation?: AttestationConveyancePreference;
   attestationFormats?: AttestationFormat[];
-  extensions?: AuthenticationExtensionsClientInputs;
+  extensions?: AuthenticationExtensionsClientInputsFuture;
 }
 
 /**
@@ -83,7 +139,7 @@ export interface PublicKeyCredentialRequestOptionsJSON {
   allowCredentials?: PublicKeyCredentialDescriptorJSON[];
   userVerification?: UserVerificationRequirement;
   hints?: PublicKeyCredentialHint[];
-  extensions?: AuthenticationExtensionsClientInputs;
+  extensions?: AuthenticationExtensionsClientInputsFuture;
 }
 
 /**
@@ -113,7 +169,7 @@ export interface RegistrationResponseJSON {
   rawId: Base64URLString;
   response: AuthenticatorAttestationResponseJSON;
   authenticatorAttachment?: AuthenticatorAttachment;
-  clientExtensionResults: AuthenticationExtensionsClientOutputs;
+  clientExtensionResults: AuthenticationExtensionsClientOutputsJSONFuture;
   type: PublicKeyCredentialType;
 }
 
@@ -135,7 +191,7 @@ export interface AuthenticationResponseJSON {
   rawId: Base64URLString;
   response: AuthenticatorAssertionResponseJSON;
   authenticatorAttachment?: AuthenticatorAttachment;
-  clientExtensionResults: AuthenticationExtensionsClientOutputs;
+  clientExtensionResults: AuthenticationExtensionsClientOutputsJSONFuture;
   type: PublicKeyCredentialType;
 }
 
@@ -192,6 +248,7 @@ export type PublicKeyCredentialJSON =
  */
 export interface PublicKeyCredentialFuture extends PublicKeyCredential {
   type: PublicKeyCredentialType;
+  getClientExtensionResults(): AuthenticationExtensionsClientOutputsFuture;
   // See https://github.com/w3c/webauthn/issues/1745
   isConditionalMediationAvailable?(): Promise<boolean>;
   // See https://w3c.github.io/webauthn/#sctn-parseCreationOptionsFromJSON
@@ -270,6 +327,7 @@ export type PublicKeyCredentialClientCapabilities = {
   signalAllAcceptedCredentials?: boolean;
   signalCurrentUserDetails?: boolean;
   signalUnknownCredential?: boolean;
+  'extension:cmtgKeys'?: boolean;
 };
 
 /**

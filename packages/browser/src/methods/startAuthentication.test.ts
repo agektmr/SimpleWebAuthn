@@ -253,6 +253,40 @@ describe('Method: startAuthentication()', () => {
     assertEquals(response.clientExtensionResults, {});
   });
 
+  it('should pass cmtgKeys input and serialize cmtgKeys signature to base64url', async () => {
+    const sigBytes = new Uint8Array([5, 6, 7, 8]);
+    const extraKeyBytes = new Uint8Array([9, 8, 7]);
+    // @ts-ignore: Mocking credential response with cmtgKeys
+    globalThis.navigator.credentials.get = async (opts: CredentialRequestOptions) => {
+      assertEquals((opts.publicKey?.extensions as { cmtgKeys?: boolean })?.cmtgKeys, true);
+      return {
+        id: 'cred-id',
+        rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+        response: {},
+        getClientExtensionResults: () => ({
+          cmtgKeys: [
+            {
+              signature: sigBytes.buffer,
+              cmtgKey: extraKeyBytes.buffer,
+            },
+          ],
+        }),
+        type: 'public-key',
+      };
+    };
+
+    const response = await startAuthentication({
+      optionsJSON: {
+        ...goodOpts1,
+        extensions: { cmtgKeys: true },
+      },
+    });
+
+    assertEquals(response.clientExtensionResults, {
+      cmtgKeys: [{ signature: 'BQYHCA' }],
+    });
+  });
+
   it('should support "cable" transport', async () => {
     const opts: PublicKeyCredentialRequestOptionsJSON = {
       ...goodOpts1,

@@ -2,6 +2,7 @@ import type {
   AuthenticationResponseJSON,
   Base64URLString,
   CredentialDeviceType,
+  Uint8Array_,
   UserVerificationRequirement,
   WebAuthnCredential,
 } from '../types/index.ts';
@@ -19,6 +20,7 @@ import { SettingsService } from '../services/settingsService.ts';
 import { PQCNotSupportedError, SimpleWebAuthnError } from '../errors/index.ts';
 import { matchExpectedOrigin } from '../helpers/matchExpectedOrigin.ts';
 import { verifyTopOrigin } from '../helpers/verifyTopOrigin.ts';
+import { verifyCmtgKeys } from '../helpers/verifyCmtgKeys.ts';
 
 /**
  * Configurable options when calling `verifyAuthenticationResponse()`
@@ -260,12 +262,25 @@ export async function verifyAuthenticationResponse(
 
   const { credentialDeviceType, credentialBackedUp } = parseBackupFlags(flags);
 
-  const toReturn: VerifiedAuthenticationResponse = {
-    verified: await verifySignature({
-      signature,
-      data: signatureBase,
+  const verified = await verifySignature({
+    signature,
+    data: signatureBase,
+    credentialPublicKey: credential.publicKey,
+  });
+
+  let verifiedCmtgKeys: Uint8Array_[] | undefined;
+  if (verified) {
+    verifiedCmtgKeys = await verifyCmtgKeys({
+      authData: authDataBuffer,
+      clientDataHash,
+      authenticatorExtensionResults: extensionsData,
+      clientExtensionResults: response.clientExtensionResults,
       credentialPublicKey: credential.publicKey,
-    }),
+    });
+  }
+
+  const toReturn: VerifiedAuthenticationResponse = {
+    verified,
     authenticationInfo: {
       newCounter: counter,
       credentialID: credential.id,
@@ -275,6 +290,7 @@ export async function verifyAuthenticationResponse(
       authenticatorExtensionResults: extensionsData,
       origin: clientDataJSON.origin,
       rpID: matchedRPID,
+      ...(verifiedCmtgKeys ? { cmtgKeys: verifiedCmtgKeys } : {}),
     },
   };
 
@@ -312,5 +328,6 @@ export type VerifiedAuthenticationResponse = {
     origin: string;
     rpID: string;
     authenticatorExtensionResults?: AuthenticationExtensionsAuthenticatorOutputs;
+    cmtgKeys?: Uint8Array_[];
   };
 };

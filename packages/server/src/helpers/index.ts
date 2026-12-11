@@ -11,6 +11,7 @@ export * from './isCertRevoked.ts';
 export * from './parseAuthenticatorData.ts';
 export * from './toHash.ts';
 export * from './validateCertificatePath.ts';
+export * from './verifyCmtgKeys.ts';
 export * from './verifySignature.ts';
 export * from './iso/index.ts';
 export * from '../metadata/verifyMDSBlob.ts';

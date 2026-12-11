@@ -13,6 +13,7 @@ import { toPublicKeyCredentialDescriptor } from '../helpers/toPublicKeyCredentia
 import { identifyAuthenticationError } from '../helpers/identifyAuthenticationError.ts';
 import { WebAuthnAbortService } from '../helpers/webAuthnAbortService.ts';
 import { toAuthenticatorAttachment } from '../helpers/toAuthenticatorAttachment.ts';
+import { serializeClientExtensionResults } from '../helpers/serializeClientExtensionResults.ts';
 
 export type StartAuthenticationOpts = Parameters<typeof startAuthentication>[0];
 
@@ -149,7 +150,9 @@ export async function startAuthentication(
       userHandle,
     },
     type,
-    clientExtensionResults: credential.getClientExtensionResults(),
+    clientExtensionResults: serializeClientExtensionResults(
+      credential.getClientExtensionResults(),
+    ),
     authenticatorAttachment: toAuthenticatorAttachment(
       credential.authenticatorAttachment,
     ),

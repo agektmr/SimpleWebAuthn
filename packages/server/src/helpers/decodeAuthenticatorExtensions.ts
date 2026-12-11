@@ -38,6 +38,8 @@ function convertMapToObjectDeep(
   for (const [key, value] of input) {
     if (value instanceof Map) {
       mapped[key] = convertMapToObjectDeep(value);
+    } else if (Array.isArray(value)) {
+      mapped[key] = value.map((item) => item instanceof Map ? convertMapToObjectDeep(item) : item);
     } else {
       mapped[key] = value;
     }

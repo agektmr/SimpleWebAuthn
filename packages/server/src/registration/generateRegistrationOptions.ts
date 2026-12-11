@@ -1,5 +1,5 @@
 import type {
-  AuthenticationExtensionsClientInputs,
+  AuthenticationExtensionsClientInputsFuture,
   AuthenticatorSelectionCriteria,
   Base64URLString,
   PublicKeyCredentialCreationOptionsJSON,
@@ -77,7 +77,7 @@ export async function generateRegistrationOptions(
       transports?: string[];
     }[];
     authenticatorSelection?: AuthenticatorSelectionCriteria;
-    extensions?: AuthenticationExtensionsClientInputs;
+    extensions?: AuthenticationExtensionsClientInputsFuture;
     supportedAlgorithmIDs?: number[];
     preferredAuthenticatorType?: 'securityKey' | 'localDevice' | 'remoteDevice';
   },

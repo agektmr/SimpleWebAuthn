@@ -34,6 +34,7 @@ import { verifyAttestationAndroidKey } from './verifications/verifyAttestationAn
 import { verifyAttestationApple } from './verifications/verifyAttestationApple.ts';
 import { matchExpectedOrigin } from '../helpers/matchExpectedOrigin.ts';
 import { verifyTopOrigin } from '../helpers/verifyTopOrigin.ts';
+import { verifyCmtgKeys } from '../helpers/verifyCmtgKeys.ts';
 
 /**
  * Configurable options when calling `verifyRegistrationResponse()`
@@ -288,6 +289,14 @@ export async function verifyRegistrationResponse(
     return { verified: false };
   }
 
+  const verifiedCmtgKeys = await verifyCmtgKeys({
+    authData,
+    clientDataHash,
+    authenticatorExtensionResults: extensionsData,
+    clientExtensionResults: response.clientExtensionResults,
+    credentialPublicKey,
+  });
+
   const { credentialDeviceType, credentialBackedUp } = parseBackupFlags(flags);
   const formattedAAGUID = convertAAGUIDToString(aaguid);
   // Try to pull provider metadata from either MDS service,
@@ -314,6 +323,7 @@ export async function verifyRegistrationResponse(
       origin: clientDataJSON.origin,
       rpID: matchedRPID,
       authenticatorExtensionResults: extensionsData,
+      ...(verifiedCmtgKeys ? { cmtgKeys: verifiedCmtgKeys } : {}),
     },
   };
 }
@@ -366,6 +376,7 @@ export type VerifiedRegistrationResponse = {
     origin: string;
     rpID?: string;
     authenticatorExtensionResults?: AuthenticationExtensionsAuthenticatorOutputs;
+    cmtgKeys?: Uint8Array_[];
   };
 };
 

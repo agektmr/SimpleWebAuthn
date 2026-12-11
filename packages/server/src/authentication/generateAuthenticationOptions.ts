@@ -1,5 +1,5 @@
 import type {
-  AuthenticationExtensionsClientInputs,
+  AuthenticationExtensionsClientInputsFuture,
   Base64URLString,
   PublicKeyCredentialRequestOptionsJSON,
   Uint8Array_,
@@ -31,7 +31,7 @@ export async function generateAuthenticationOptions(
     challenge?: string | Uint8Array_;
     timeout?: number;
     userVerification?: 'required' | 'preferred' | 'discouraged';
-    extensions?: AuthenticationExtensionsClientInputs;
+    extensions?: AuthenticationExtensionsClientInputsFuture;
   },
 ): Promise<PublicKeyCredentialRequestOptionsJSON> {
   const {

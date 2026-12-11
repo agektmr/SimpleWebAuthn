@@ -16,8 +16,9 @@ import {
 import { _decodeCredentialPublicKeyInternals } from '../helpers/decodeCredentialPublicKey.ts';
 import { _verifySignatureInternals } from '../helpers/verifySignature.ts';
 import { toHash } from '../helpers/toHash.ts';
-import { isoBase64URL, isoUint8Array } from '../helpers/iso/index.ts';
-import { COSEALG, COSEKEYS } from '../helpers/cose.ts';
+import { isoBase64URL, isoCBOR, isoUint8Array } from '../helpers/iso/index.ts';
+import { COSEALG, COSECRV, COSEKEYS, COSEKTY } from '../helpers/cose.ts';
+import type { Uint8Array_ } from '../types/index.ts';
 import { denoSupportsPQC, FIDO_Conformance_Fake_Root } from '../helpers/tests/index.ts';
 import { SettingsService } from '../services/settingsService.ts';
 import { MetadataService } from '../services/metadataService.ts';
@@ -1650,6 +1651,238 @@ Deno.test('should raise on trailing slash in origin for expectedOrigin', async (
   );
 
   assert(error.message.includes('Remove the trailing "/"'), 'did not include remediation');
+});
+
+function encodeDerIntForCmtgTest(bytes: Uint8Array): Uint8Array {
+  let start = 0;
+  while (start < bytes.length - 1 && bytes[start] === 0) {
+    start++;
+  }
+  const trimmed = bytes.slice(start);
+  const needsZero = (trimmed[0] & 0x80) !== 0;
+  const out = new Uint8Array(trimmed.length + (needsZero ? 1 : 0));
+  if (needsZero) {
+    out[0] = 0;
+    out.set(trimmed, 1);
+  } else {
+    out.set(trimmed, 0);
+  }
+  return out;
+}
+
+function p1363ToDerForCmtgTest(sig: ArrayBuffer): Uint8Array_ {
+  const bytes = new Uint8Array(sig);
+  const half = bytes.length / 2;
+  const r = encodeDerIntForCmtgTest(bytes.slice(0, half));
+  const s = encodeDerIntForCmtgTest(bytes.slice(half));
+  const seqLen = 2 + r.length + 2 + s.length;
+  const headerLen = seqLen >= 128 ? 3 : 2;
+  const der = new Uint8Array(headerLen + seqLen);
+  let off = 0;
+  der[off++] = 0x30;
+  if (seqLen >= 128) {
+    der[off++] = 0x81;
+  }
+  der[off++] = seqLen;
+  der[off++] = 0x02;
+  der[off++] = r.length;
+  der.set(r, off);
+  off += r.length;
+  der[off++] = 0x02;
+  der[off++] = s.length;
+  der.set(s, off);
+  return der as Uint8Array_;
+}
+
+async function generateRegistrationWithCmtgKeys(opts: {
+  credAlg: COSEALG.ES256 | COSEALG.ES384;
+  cmtgAlg: COSEALG.ES256 | COSEALG.ES384;
+  tamperCmtgSig?: boolean;
+}): Promise<{
+  response: RegistrationResponseJSON;
+  challenge: string;
+  cmtgKeyBytes: Uint8Array_;
+}> {
+  const makeEC2 = async (alg: COSEALG.ES256 | COSEALG.ES384) => {
+    const namedCurve = alg === COSEALG.ES256 ? 'P-256' : 'P-384';
+    const crv = alg === COSEALG.ES256 ? COSECRV.P256 : COSECRV.P384;
+    const hash = alg === COSEALG.ES256 ? 'SHA-256' : 'SHA-384';
+    const kp = await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve },
+      true,
+      ['sign', 'verify'],
+    );
+    const jwk = await crypto.subtle.exportKey('jwk', kp.publicKey);
+    const map = new Map<number, number | Uint8Array>();
+    map.set(COSEKEYS.kty, COSEKTY.EC2);
+    map.set(COSEKEYS.alg, alg);
+    map.set(COSEKEYS.crv, crv);
+    map.set(COSEKEYS.x, isoBase64URL.toBuffer(jwk.x!));
+    map.set(COSEKEYS.y, isoBase64URL.toBuffer(jwk.y!));
+    return {
+      privateKey: kp.privateKey,
+      coseBytes: Uint8Array.from(isoCBOR.encode(map)) as Uint8Array_,
+      hash,
+    };
+  };
+
+  const credKey = await makeEC2(opts.credAlg);
+  const cmtgKey = await makeEC2(opts.cmtgAlg);
+
+  const rpId = 'dev.dontneeda.pw';
+  const rpIdHash = await toHash(isoUint8Array.fromUTF8String(rpId));
+  // UP + UV + BE + BS + AT + ED
+  const flags = new Uint8Array([0x01 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80]);
+  const counter = new Uint8Array([0, 0, 0, 0]);
+  const aaguid = new Uint8Array(16).fill(0x22);
+  const credId = new Uint8Array(32).fill(0x33);
+  const credIdLen = new Uint8Array([0x00, credId.length]);
+
+  const extMap = new Map<string, unknown>();
+  extMap.set('cmtgKeys', [cmtgKey.coseBytes]);
+  const extBytes = Uint8Array.from(
+    isoCBOR.encode(extMap as unknown as Map<string, Uint8Array>),
+  );
+
+  const authData = isoUint8Array.concat([
+    rpIdHash,
+    flags,
+    counter,
+    aaguid,
+    credIdLen,
+    credId,
+    credKey.coseBytes,
+    extBytes,
+  ]);
+
+  const attObjMap = new Map<string, unknown>();
+  attObjMap.set('fmt', 'none');
+  attObjMap.set('attStmt', new Map());
+  attObjMap.set('authData', authData);
+  const attestationObject = Uint8Array.from(
+    isoCBOR.encode(attObjMap as unknown as Map<string, Uint8Array>),
+  );
+
+  const challenge = 'cmtg-registration-challenge';
+  const clientDataBytes = isoUint8Array.fromUTF8String(
+    JSON.stringify({
+      type: 'webauthn.create',
+      challenge,
+      origin: 'https://dev.dontneeda.pw',
+    }),
+  );
+  const clientDataHash = await toHash(clientDataBytes);
+  const signatureBase = isoUint8Array.concat([
+    authData,
+    opts.tamperCmtgSig ? new Uint8Array(32).fill(0x99) : clientDataHash,
+  ]);
+  const rawCmtgSig = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: cmtgKey.hash },
+    cmtgKey.privateKey,
+    signatureBase,
+  );
+  const cmtgSignature = isoBase64URL.fromBuffer(p1363ToDerForCmtgTest(rawCmtgSig));
+  const credIdB64 = isoBase64URL.fromBuffer(credId);
+
+  return {
+    challenge,
+    cmtgKeyBytes: cmtgKey.coseBytes,
+    response: {
+      id: credIdB64,
+      rawId: credIdB64,
+      type: 'public-key',
+      response: {
+        attestationObject: isoBase64URL.fromBuffer(attestationObject),
+        clientDataJSON: isoBase64URL.fromBuffer(clientDataBytes),
+        transports: ['internal'],
+      },
+      clientExtensionResults: {
+        cmtgKeys: [
+          {
+            signature: cmtgSignature,
+            cmtgKey: 'ignored-transitional-field',
+          } as unknown as { signature: string },
+        ],
+      },
+    },
+  };
+}
+
+Deno.test('should verify registration with ES256 cmtgKeys extension output', async () => {
+  const { response, challenge, cmtgKeyBytes } = await generateRegistrationWithCmtgKeys({
+    credAlg: COSEALG.ES256,
+    cmtgAlg: COSEALG.ES256,
+  });
+
+  const verification = await verifyRegistrationResponse({
+    response,
+    expectedChallenge: challenge,
+    expectedOrigin: 'https://dev.dontneeda.pw',
+    expectedRPID: 'dev.dontneeda.pw',
+    supportedAlgorithmIDs: [COSEALG.ES256, COSEALG.ES384],
+  });
+
+  assert(verification.verified);
+  assertEquals(verification.registrationInfo?.cmtgKeys, [cmtgKeyBytes]);
+});
+
+Deno.test('should verify registration with ES384 cmtgKeys extension output', async () => {
+  const { response, challenge, cmtgKeyBytes } = await generateRegistrationWithCmtgKeys({
+    credAlg: COSEALG.ES384,
+    cmtgAlg: COSEALG.ES384,
+  });
+
+  const verification = await verifyRegistrationResponse({
+    response,
+    expectedChallenge: challenge,
+    expectedOrigin: 'https://dev.dontneeda.pw',
+    expectedRPID: 'dev.dontneeda.pw',
+    supportedAlgorithmIDs: [COSEALG.ES256, COSEALG.ES384],
+  });
+
+  assert(verification.verified);
+  assertEquals(verification.registrationInfo?.cmtgKeys, [cmtgKeyBytes]);
+});
+
+Deno.test('should reject registration when cmtgKeys signature is invalid', async () => {
+  const { response, challenge } = await generateRegistrationWithCmtgKeys({
+    credAlg: COSEALG.ES256,
+    cmtgAlg: COSEALG.ES256,
+    tamperCmtgSig: true,
+  });
+
+  await assertRejects(
+    () =>
+      verifyRegistrationResponse({
+        response,
+        expectedChallenge: challenge,
+        expectedOrigin: 'https://dev.dontneeda.pw',
+        expectedRPID: 'dev.dontneeda.pw',
+        supportedAlgorithmIDs: [COSEALG.ES256],
+      }),
+    Error,
+    'CMTG key signature could not be verified',
+  );
+});
+
+Deno.test('should reject registration when cmtgKeys algorithm mismatches credential algorithm', async () => {
+  const { response, challenge } = await generateRegistrationWithCmtgKeys({
+    credAlg: COSEALG.ES256,
+    cmtgAlg: COSEALG.ES384,
+  });
+
+  await assertRejects(
+    () =>
+      verifyRegistrationResponse({
+        response,
+        expectedChallenge: challenge,
+        expectedOrigin: 'https://dev.dontneeda.pw',
+        expectedRPID: 'dev.dontneeda.pw',
+        supportedAlgorithmIDs: [COSEALG.ES256, COSEALG.ES384],
+      }),
+    Error,
+    'did not match credential public key algorithm',
+  );
 });
 
 /**
